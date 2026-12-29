@@ -17,6 +17,10 @@
 static volatile uint16_t *const video = (volatile uint16_t*)0x6000000;
 static int frame = 0;
 static int steer = 0;
+static int steerInput = 0;
+// Fixed-point lateral motion: 256 units = one screen pixel.
+static int lateralPos = 0;
+static int lateralVel = 0;
 static int speed = 0;
 static int curve = 0;
 static int distance = 0;
@@ -36,7 +40,7 @@ static int road_center(int y) {
 }
 static int road_half(int y) {
     int d=H-y;
-    return 10 + (d*d)/100;
+    return 8 + (d*d)/30;
 }
 static void draw_scenery(void) {
     for(int y=0;y<H;y++) {
@@ -103,9 +107,13 @@ static void draw_hud(void) {
     rect(190,5,42,7,RGB(8,10,13));
     rect(190,5,(distance%43),7,YELLOW);
     rect(0,151,W,9,RGB(1,2,5));
-    // Steering indicator.
+    // Steering indicator and lateral-slip meter.
     rect(108,153,24,3,RGB(9,10,13));
     rect(119+steer/8,152,3,5,WHITE);
+    rect(145,153,45,3,RGB(8,10,13));
+    int slip=lateralVel<0?-lateralVel:lateralVel;
+    if(slip>2048) slip=2048;
+    rect(145,153,slip*45/2048,3,slip>900?YELLOW:GREEN);
 }
 int main(void) {
     REG_DISPCNT=MODE_3|BG2_ENABLE;
@@ -114,24 +122,53 @@ int main(void) {
         VBlankIntrWait();
         scanKeys();
         u16 keys=keysHeld();
-        if(keys&KEY_LEFT) steer-=3;
-        if(keys&KEY_RIGHT) steer+=3;
-        if(!(keys&(KEY_LEFT|KEY_RIGHT))) steer=steer*9/10;
+        steerInput=0;
+        if(keys&KEY_LEFT) steerInput=-1;
+        if(keys&KEY_RIGHT) steerInput=1;
+        // Steering wheel eases toward the requested angle instead of snapping.
+        steer += steerInput*4;
+        if(!steerInput) steer=steer*7/8;
         if(steer>42) steer=42; if(steer<-42) steer=-42;
         braking=(keys&KEY_B)!=0;
         if(keys&KEY_A) speed+=2; else speed-=1;
-        if(braking) speed-=4;
+        if(braking) speed-=3;
         if(speed<0) speed=0; if(speed>220) speed=220;
-        if(keys&KEY_START) { speed=0; steer=0; distance=0; }
+
+        // Arcade grip model: normal steering has strong tyre grip. Holding B
+        // acts as a handbrake, sharply reducing grip so the rear can slide.
+        int grip=210-(speed/4);
+        if(grip<155) grip=155;
+        if(braking) grip=48;
+        int steeringForce=steer*(speed+35)/90;
+        lateralVel += steeringForce;
+        lateralVel -= (lateralVel*grip)/256;
+        if(lateralVel>3072) lateralVel=3072;
+        if(lateralVel<-3072) lateralVel=-3072;
+        lateralPos += lateralVel;
+
+        // Keep the car on the course; grass costs speed and recentres it gently.
+        int roadLimit=(road_half(137)-14)*256;
+        if(roadLimit<0) roadLimit=0;
+        if(lateralPos>roadLimit) { lateralPos=roadLimit; speed-=3; lateralVel/=2; }
+        if(lateralPos<-roadLimit) { lateralPos=-roadLimit; speed-=3; lateralVel/=2; }
+        if(keys&KEY_START) { speed=0; steer=0; lateralPos=0; lateralVel=0; distance=0; }
         curve=((frame/240)%2)?-18:18;
         if((frame/480)%2) curve=-curve;
         if(speed>0) distance+=speed/30+1;
         frame++;
         draw_scenery();
-        int playerX=120+steer;
+        int playerX=road_center(137)+(lateralPos/256);
         int rivalX=road_center(130)-steer/3;
         draw_car(rivalX,118,true);
         draw_car(playerX,137,false);
+        // Small skid puffs appear when the rear is sliding significantly.
+        int slipNow=lateralVel<0?-lateralVel:lateralVel;
+        if(slipNow>520) {
+            uint16_t smoke=RGB(17,18,19);
+            int puff=(frame/3)&3;
+            rect(playerX-16-puff,140,3,2,smoke);
+            rect(playerX+13+puff,143,3,2,smoke);
+        }
         draw_hud();
     }
     return 0;
