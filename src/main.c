@@ -20,7 +20,6 @@ static int steer = 0;
 static int speed = 0;
 static int curve = 0;
 static int distance = 0;
-static int best = 0;
 static bool braking = false;
 
 static inline void pixel(int x,int y,uint16_t c) {
@@ -28,11 +27,6 @@ static inline void pixel(int x,int y,uint16_t c) {
 }
 static void rect(int x,int y,int w,int h,uint16_t c) {
     for(int yy=y; yy<y+h; ++yy) for(int xx=x; xx<x+w; ++xx) pixel(xx,yy,c);
-}
-static void line(int x0,int y0,int x1,int y1,uint16_t c) {
-    int dx=x1-x0, dy=y1-y0, steps=ABS(dx)>ABS(dy)?ABS(dx):ABS(dy);
-    if(!steps){pixel(x0,y0,c);return;}
-    for(int i=0;i<=steps;i++) pixel(x0+dx*i/steps,y0+dy*i/steps,c);
 }
 static int road_center(int y) {
     int depth=H-y;
@@ -136,7 +130,7 @@ int main(void) {
         draw_scenery();
         int playerX=120+steer;
         int rivalX=road_center(130)-steer/3;
-        draw_car(rivalX,118,false);
+        draw_car(rivalX,118,true);
         draw_car(playerX,137,false);
         draw_hud();
     }
